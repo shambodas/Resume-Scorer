@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Resume vs JD Match Scorer</title>
+  <meta name="description" content="NLP-powered tool that scores how well your resume matches a job description. No LLMs — pure TF-IDF and skill extraction." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:     #0d0d0d;
+      --card:   #141414;
+      --card2:  #1a1a1a;
+      --border: #222;
+      --border2:#2a2a2a;
+      --text:   #e0e0e0;
+      --muted:  #777;
+      --accent: #3b82f6;
+      --acch:   #2563eb;
+      --green:  #22c55e;
+      --red:    #ef4444;
+      --orange: #f97316;
+      --gray:   #555;
+      --radius: 8px;
+    }
+
+    body { font-family:'Inter',system-ui,sans-serif; background:var(--bg); color:var(--text); min-height:100vh; padding-bottom:60px; }
+
+    header { border-bottom:1px solid var(--border); padding:20px 40px; display:flex; align-items:center; gap:14px; }
+    .logo-icon { width:36px; height:36px; background:var(--accent); border-radius:8px; display:grid; place-items:center; font-size:18px; }
+    header h1  { font-size:1.15rem; font-weight:600; letter-spacing:-0.01em; }
+    header p   { font-size:0.78rem; color:var(--muted); margin-top:2px; }
+
+    main { max-width:1200px; margin:0 auto; padding:36px 24px 0; }
+
+    /* ── Input grid ── */
+    .input-grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:20px; }
+    @media(max-width:768px){ .input-grid{grid-template-columns:1fr;} }
+
+    .input-card { background:var(--card); border:1px solid var(--border); border-radius:var(--radius); padding:16px; }
+    .card-label { font-size:0.75rem; font-weight:600; letter-spacing:0.08em; text-transform:uppercase; color:var(--muted); margin-bottom:10px; display:block; }
+
+    /* ── Drop zone ── */
+    .drop-zone { border:2px dashed var(--border2); border-radius:6px; padding:28px 20px; text-align:center; cursor:pointer; transition:border-color 0.2s,background 0.2s; position:relative; }
+    .drop-zone:hover, .drop-zone.drag-over { border-color:var(--accent); background:rgba(59,130,246,0.05); }
+    .drop-zone input[type=file] { position:absolute; inset:0; opacity:0; cursor:pointer; width:100%; height:100%; }
+    .dz-icon { font-size:2rem; margin-bottom:8px; }
+    .dz-text { font-size:0.82rem; color:var(--muted); line-height:1.6; }
+    .dz-text strong { color:var(--accent); }
+    .dz-hint { font-size:0.7rem; color:#444; margin-top:4px; }
+
+    /* ── File pill (after upload) ── */
+    .file-pill { display:none; align-items:center; gap:8px; background:rgba(59,130,246,0.1); border:1px solid rgba(59,130,246,0.25); border-radius:6px; padding:10px 14px; margin-top:10px; font-size:0.8rem; }
+    .file-pill .fp-name { flex:1; color:var(--accent); font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .file-pill .fp-chars { color:var(--muted); font-size:0.72rem; flex-shrink:0; }
+    .file-pill .fp-clear { background:none; border:none; color:var(--muted); cursor:pointer; font-size:1rem; flex-shrink:0; padding:0 2px; }
+    .file-pill .fp-clear:hover { color:var(--red); }
+
+    /* ── Textarea ── */
+    .input-card textarea { width:100%; height:230px; background:#0d0d0d; border:1px solid var(--border2); border-radius:6px; color:var(--text); font-family:'Courier New',monospace; font-size:0.8rem; line-height:1.6; padding:14px; resize:vertical; outline:none; transition:border-color 0.2s; }
+    .input-card textarea:focus { border-color:var(--accent); }
+    .input-card textarea::placeholder { color:#444; }
+
+    /* ── Analyze button ── */
+    #analyzeBtn { width:100%; padding:15px; background:var(--accent); color:#fff; border:none; border-radius:var(--radius); font-size:0.9rem; font-weight:600; letter-spacing:0.06em; cursor:pointer; transition:background 0.2s; display:flex; align-items:center; justify-content:center; gap:10px; }
+    #analyzeBtn:hover:not(:disabled) { background:var(--acch); }
+    #analyzeBtn:disabled { opacity:0.6; cursor:not-allowed; }
+    .spinner { width:16px; height:16px; border:2px solid rgba(255,255,255,0.3); border-top-color:#fff; border-radius:50%; animation:spin 0.7s linear infinite; display:none; }
+    @keyframes spin { to{transform:rotate(360deg);} }
+
+    /* ── Error banner ── */
+    #errorBanner { display:none; background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.3); border-radius:var(--radius); padding:14px 18px; color:#fca5a5; font-size:0.85rem; margin-top:16px; }
+
+    /* ── Results ── */
+    #results { display:none; margin-top:40px; }
+    .section-title { font-size:0.7rem; font-weight:700; letter-spacing:0.12em; text-transform:uppercase; color:var(--muted); margin-bottom:14px; }
+
+    .score-hero { background:var(--card); border:1px solid var(--border); border-radius:var(--radius); padding:40px 24px; text-align:center; margin-bottom:16px; }
+    .score-number { font-size:5rem; font-weight:700; line-height:1; letter-spacing:-0.03em; }
+    .score-label  { font-size:1rem; font-weight:500; margin-top:10px; color:var(--muted); }
+
+    .stats-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:32px; }
+    .stat-box { background:var(--card); border:1px solid var(--border); border-radius:var(--radius); padding:20px 22px; }
+    .stat-box .stat-label { font-size:0.72rem; color:var(--muted); letter-spacing:0.06em; text-transform:uppercase; margin-bottom:6px; }
+    .stat-box .stat-value { font-size:2rem; font-weight:700; color:var(--accent); }
+
+    .skills-grid { display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; margin-bottom:32px; }
+    @media(max-width:900px){ .skills-grid{grid-template-columns:1fr;} }
+    .skill-col { background:var(--card); border:1px solid var(--border); border-radius:var(--radius); padding:18px; }
+    .skill-col-header { font-size:0.75rem; font-weight:600; letter-spacing:0.06em; text-transform:uppercase; margin-bottom:6px; display:flex; align-items:center; gap:6px; }
+    .skill-col-sub { font-size:0.7rem; color:var(--muted); margin-bottom:14px; }
+
+    .tags { display:flex; flex-wrap:wrap; gap:6px; }
+    .tag { font-size:0.72rem; font-weight:500; padding:4px 10px; border-radius:999px; border:1px solid transparent; }
+    .tag-green { background:rgba(34,197,94,0.12);  color:#86efac; border-color:rgba(34,197,94,0.2); }
+    .tag-red   { background:rgba(239,68,68,0.12);  color:#fca5a5; border-color:rgba(239,68,68,0.2); }
+    .tag-gray  { background:rgba(100,100,100,0.15);color:#aaa;    border-color:rgba(120,120,120,0.2); }
+    .tag-blue  { background:rgba(59,130,246,0.12); color:#93c5fd; border-color:rgba(59,130,246,0.2); }
+    .empty-msg { font-size:0.78rem; color:#444; font-style:italic; }
+
+    .keyword-box { background:var(--card); border:1px solid var(--border); border-radius:var(--radius); padding:20px 22px; margin-bottom:32px; }
+    .keyword-box .kw-title { font-size:0.75rem; font-weight:700; letter-spacing:0.1em; text-transform:uppercase; color:var(--orange); margin-bottom:14px; display:flex; align-items:center; gap:8px; }
+
+    .suggestions-box { background:var(--card); border:1px solid var(--border); border-radius:var(--radius); padding:20px 22px; margin-bottom:32px; }
+    .suggestion-item { display:flex; gap:14px; padding:12px 0; border-bottom:1px solid var(--border); font-size:0.85rem; line-height:1.6; color:#ccc; }
+    .suggestion-item:last-child { border-bottom:none; padding-bottom:0; }
+    .suggestion-num { flex-shrink:0; width:24px; height:24px; background:var(--accent); border-radius:50%; display:grid; place-items:center; font-size:0.7rem; font-weight:700; color:#fff; margin-top:1px; }
+
+    .divider { height:1px; background:var(--border); margin:28px 0; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="logo-icon">📄</div>
+  <div>
+    <h1>Resume vs JD Match Scorer</h1>
+    <p>NLP-powered · TF-IDF + Skill Extraction · No LLMs</p>
+  </div>
+</header>
+
+<main>
+
+  <div class="input-grid">
+
+    <!-- ── Resume Card (Upload Only) ── -->
+    <div class="input-card">
+      <label class="card-label">📋 Your Resume</label>
+
+      <!-- Upload Panel -->
+      <div id="uploadPanel">
+        <div class="drop-zone" id="dropZone">
+          <input type="file" id="resumeFile" accept=".pdf,.docx" onchange="handleFileSelect(this.files[0])" />
+          <div class="dz-icon">📂</div>
+          <div class="dz-text"><strong>Click to browse</strong> or drag &amp; drop</div>
+          <div class="dz-hint">Supported: .pdf, .docx</div>
+        </div>
+        <div class="file-pill" id="filePill">
+          <span class="fp-name" id="pillName"></span>
+          <span class="fp-chars" id="pillChars"></span>
+          <button class="fp-clear" onclick="clearFile()" title="Remove file">✕</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── JD Card (Paste only) ── -->
+    <div class="input-card">
+      <label class="card-label">🎯 Job Description</label>
+      <textarea id="jdInput" style="height:268px;" placeholder="Paste the job description text here...&#10;&#10;Include requirements, responsibilities, and qualifications."></textarea>
+    </div>
+
+  </div>
+
+  <button id="analyzeBtn" onclick="runAnalysis()">
+    <div class="spinner" id="spinner"></div>
+    <span id="btnText">ANALYZE MATCH</span>
+  </button>
+
+  <div id="errorBanner"></div>
+
+  <!-- ── Results ── -->
+  <div id="results">
+    <div class="divider"></div>
+
+    <div class="score-hero">
+      <div class="score-number" id="scoreNumber">—</div>
+      <div class="score-label"  id="scoreLabel">—</div>
+    </div>
+
+    <div class="stats-grid">
+      <div class="stat-box">
+        <div class="stat-label">Content Similarity (TF-IDF)</div>
+        <div class="stat-value" id="tfidfScore">—</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Skill Match Rate</div>
+        <div class="stat-value" id="skillScore">—</div>
+      </div>
+    </div>
+
+    <p class="section-title">Skills Analysis</p>
+    <div class="skills-grid">
+      <div class="skill-col">
+        <div class="skill-col-header" style="color:var(--green);">✅ Matched Skills</div>
+        <div class="skill-col-sub">Found in both resume &amp; JD</div>
+        <div class="tags" id="matchedTags"></div>
+      </div>
+      <div class="skill-col">
+        <div class="skill-col-header" style="color:var(--red);">❌ Missing Skills</div>
+        <div class="skill-col-sub">Add these to your resume</div>
+        <div class="tags" id="missingTags"></div>
+      </div>
+      <div class="skill-col">
+        <div class="skill-col-header" style="color:var(--gray);">➕ Extra Skills</div>
+        <div class="skill-col-sub">In resume, not in JD</div>
+        <div class="tags" id="extraTags"></div>
+      </div>
+    </div>
+
+    <div class="keyword-box">
+      <div class="kw-title">⚠️ Top JD Keywords Not in Your Resume</div>
+      <div class="tags" id="missingKeywords"></div>
+    </div>
+
+    <p class="section-title">Improvement Suggestions</p>
+    <div class="suggestions-box" id="suggestionsList"></div>
+
+    <div class="stats-grid">
+      <div class="stat-box">
+        <div class="stat-label">Skills in Resume</div>
+        <div class="stat-value" id="resumeSkillCount" style="color:var(--green)">—</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Skills in JD</div>
+        <div class="stat-value" id="jdSkillCount" style="color:var(--accent)">—</div>
+      </div>
+    </div>
+  </div>
+
+</main>
+
+<script>
+  const COLOR_MAP = { green:'#22c55e', yellowgreen:'#a3e635', orange:'#f97316', orangered:'#f97316', red:'#ef4444' };
+
+  // ── State ──
+  let extractedText    = '';        // text extracted from uploaded file
+
+  // ── Drag & drop ──
+  const dropZone = document.getElementById('dropZone');
+  dropZone.addEventListener('dragover',  e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+  dropZone.addEventListener('dragleave', ()=> dropZone.classList.remove('drag-over'));
+  dropZone.addEventListener('drop', e => {
+    e.preventDefault();
+    dropZone.classList.remove('drag-over');
+    const file = e.dataTransfer.files[0];
+    if (file) handleFileSelect(file);
+  });
+
+  // ── File selected ──
+  async function handleFileSelect(file) {
+    if (!file) return;
+    const ext = file.name.split('.').pop().toLowerCase();
+    if (!['pdf','docx'].includes(ext)) {
+      showError('Unsupported file type. Please upload a .pdf or .docx file.');
+      return;
+    }
+
+    // Show loading state on drop zone
+    dropZone.style.opacity = '0.5';
+    dropZone.style.pointerEvents = 'none';
+
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+
+      const resp = await fetch('/extract-text', { method:'POST', body: fd });
+      const data = await resp.json();
+
+      if (!resp.ok || data.error) {
+        showError(data.error || 'Failed to extract text from file.');
+        return;
+      }
+
+      extractedText = data.text;
+
+      // Show pill
+      document.getElementById('pillName').textContent  = file.name;
+      document.getElementById('pillChars').textContent = data.char_count.toLocaleString() + ' chars extracted';
+      document.getElementById('filePill').style.display = 'flex';
+      hideError();
+
+    } catch(err) {
+      showError('Could not upload file. Make sure the server is running.');
+    } finally {
+      dropZone.style.opacity = '1';
+      dropZone.style.pointerEvents = 'auto';
+    }
+  }
+
+  function clearFile() {
+    extractedText = '';
+    document.getElementById('resumeFile').value   = '';
+    document.getElementById('filePill').style.display = 'none';
+    document.getElementById('pillName').textContent   = '';
+    document.getElementById('pillChars').textContent  = '';
+  }
+
+  // ── Analyze ──
+  async function runAnalysis() {
+    if (!extractedText) { showError('Please upload a resume file first.'); return; }
+    const resumeText = extractedText;
+
+    const jdText = document.getElementById('jdInput').value.trim();
+    if (!jdText) { showError('Please paste the job description.'); return; }
+
+    const btn  = document.getElementById('analyzeBtn');
+    const spin = document.getElementById('spinner');
+    const btxt = document.getElementById('btnText');
+
+    hideError();
+    btn.disabled = true;
+    spin.style.display = 'block';
+    btxt.textContent   = 'Analyzing...';
+
+    try {
+      const resp = await fetch('/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resume: resumeText, jd: jdText })
+      });
+      const data = await resp.json();
+
+      if (!resp.ok || data.error) { showError(data.error || 'Analysis failed.'); return; }
+      renderResults(data);
+
+    } catch(err) {
+      showError('Could not connect to the server. Make sure app.py is running.');
+    } finally {
+      btn.disabled = false;
+      spin.style.display = 'none';
+      btxt.textContent   = 'ANALYZE MATCH';
+    }
+  }
+
+  // ── Render ──
+  function renderResults(data) {
+    const color = COLOR_MAP[data.match_color] || '#e0e0e0';
+    document.getElementById('scoreNumber').textContent = data.overall_score + '%';
+    document.getElementById('scoreNumber').style.color = color;
+    document.getElementById('scoreLabel').textContent  = data.match_label;
+    document.getElementById('tfidfScore').textContent  = data.tfidf_similarity + '%';
+    document.getElementById('skillScore').textContent  = data.skill_match_rate + '%';
+
+    renderTags('matchedTags',      data.skills.matched,                           'tag-green');
+    renderTags('missingTags',      data.skills.missing,                           'tag-red');
+    renderTags('extraTags',        data.skills.extra,                             'tag-gray');
+    renderTags('missingKeywords',  data.tfidf.jd_keywords_missing_from_resume,   'tag-blue');
+
+    const box = document.getElementById('suggestionsList');
+    box.innerHTML = '';
+    data.suggestions.forEach((s, i) => {
+      const d = document.createElement('div');
+      d.className = 'suggestion-item';
+      d.innerHTML = `<span class="suggestion-num">${i+1}</span><span>${s}</span>`;
+      box.appendChild(d);
+    });
+
+    document.getElementById('resumeSkillCount').textContent = data.stats.resume_total_skills;
+    document.getElementById('jdSkillCount').textContent     = data.stats.jd_total_skills;
+
+    document.getElementById('results').style.display = 'block';
+    document.getElementById('results').scrollIntoView({ behavior:'smooth', block:'start' });
+  }
+
+  function renderTags(id, items, cls) {
+    const el = document.getElementById(id);
+    el.innerHTML = '';
+    if (!items || !items.length) { el.innerHTML = '<span class="empty-msg">None found</span>'; return; }
+    items.forEach(item => {
+      const s = document.createElement('span');
+      s.className = 'tag ' + cls;
+      s.textContent = item;
+      el.appendChild(s);
+    });
+  }
+
+  function showError(msg) {
+    const el = document.getElementById('errorBanner');
+    el.textContent    = '⚠ ' + msg;
+    el.style.display  = 'block';
+  }
+  function hideError() {
+    document.getElementById('errorBanner').style.display = 'none';
+  }
+
+  document.addEventListener('keydown', e => { if (e.ctrlKey && e.key === 'Enter') runAnalysis(); });
+</script>
+</body>
+</html>
